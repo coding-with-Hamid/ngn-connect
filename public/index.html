@@ -86,7 +86,7 @@
     #emptyState { margin: auto; text-align: center; color: var(--muted); padding: 20px; }
     #emptyState .big { font-size: 56px; }
     #chatPane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-    #chatHead { display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+    #chatHead { display: flex; align-items: center; gap: 10px; padding: 12px 14px;
                 background: var(--panel); border-bottom: 1px solid var(--line); }
     #backBtn { display: none; }
     #typing { font-size: 12px; color: var(--accent); min-height: 18px; padding: 4px 16px 0; }
@@ -113,12 +113,23 @@
 
     /* ---------- Call ---------- */
     #callView { position: fixed; inset: 0; background: #000; z-index: 40; }
-    #remoteVideo { width: 100%; height: 100%; object-fit: contain; background: #000; }
+    #callView.voice-mode { background: radial-gradient(800px 500px at 50% 0%, #1e3a8a, #0b1220); }
+    #remoteVideo { width: 100%; height: 100%; object-fit: contain; background: transparent; }
+    #remoteVideo.audio-only { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    #callVoice { position: absolute; inset: 0; display: flex; flex-direction: column;
+                 align-items: center; justify-content: center; gap: 12px; }
+    #callVoice .avatar.big { width: 120px; height: 120px; font-size: 48px; margin: 0; }
+    #callName { font-size: 24px; font-weight: 600; }
     #localVideo { position: absolute; right: 12px; bottom: 100px; width: 120px; border-radius: 10px;
-                  border: 2px solid #fff; background: #111; }
-    #callStatus { position: absolute; top: 16px; left: 0; right: 0; text-align: center;
+                  border: 2px solid #fff; background: #111; z-index: 2; }
+    #callStatus { position: absolute; top: 16px; left: 0; right: 0; text-align: center; z-index: 3;
                   color: #fff; font-size: 18px; text-shadow: 0 0 6px #000; }
-    #endBtn { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); padding: 14px 30px; }
+    #callControls { position: absolute; bottom: 28px; left: 0; right: 0; z-index: 3; display: flex;
+                    justify-content: center; gap: 10px; flex-wrap: wrap; padding: 0 12px; }
+    .ctl { background: #334155; color: #fff; padding: 12px 16px; border-radius: 999px;
+           cursor: pointer; font-weight: 600; }
+    .ctl.off { background: #fff; color: #111; }
+    #endBtn { border-radius: 999px; }
     #incoming { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 50;
                 background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
                 padding: 16px 20px; text-align: center; min-width: 270px; box-shadow: 0 10px 40px #000a; }
@@ -132,6 +143,7 @@
       .layout.chat-open #main { display: flex; }
       #backBtn { display: block; }
       .msg { max-width: 88%; }
+      .lbl { display: none; }
     }
   </style>
 </head>
@@ -212,7 +224,8 @@
               <b id="chatName"></b>
               <div class="small" id="chatSub"></div>
             </div>
-            <button class="btn blue" id="callBtn">📹 Video call</button>
+            <button class="btn green" id="voiceBtn" title="Voice call">📞<span class="lbl"> Voice</span></button>
+            <button class="btn blue" id="callBtn" title="Video call">📹<span class="lbl"> Video</span></button>
           </div>
           <div id="typing"></div>
           <div id="msgs"></div>
@@ -262,7 +275,7 @@
 
   <!-- Incoming call popup -->
   <div id="incoming" class="hidden">
-    <div><b id="incomingName"></b> is calling (video)</div>
+    <div><b id="incomingName"></b> is calling (<span id="incomingType"></span>)</div>
     <button class="btn green" id="acceptBtn">Accept</button>
     <button class="btn red" id="rejectBtn">Decline</button>
   </div>
@@ -270,9 +283,17 @@
   <!-- Call screen -->
   <div id="callView" class="hidden">
     <video id="remoteVideo" autoplay playsinline></video>
+    <div id="callVoice" class="hidden">
+      <div id="callAvatar"></div>
+      <div id="callName"></div>
+    </div>
     <video id="localVideo" autoplay playsinline muted></video>
     <div id="callStatus"></div>
-    <button class="btn red" id="endBtn">End call</button>
+    <div id="callControls">
+      <button class="ctl" id="muteBtn">🎤 Mute</button>
+      <button class="ctl" id="camBtn">📷 Camera off</button>
+      <button class="btn red" id="endBtn">End call</button>
+    </div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
@@ -553,6 +574,7 @@
       $("chatName").textContent = c.name;
       $("chatSub").textContent = c.online ? "● online" : "offline";
       $("callBtn").disabled = !c.online;
+      $("voiceBtn").disabled = !c.online;
     }
 
     $("backBtn").onclick = closeChat;
@@ -733,7 +755,7 @@
     });
 
     // =====================================================
-    // WebRTC video call
+    // WebRTC calls (voice + video)
     // =====================================================
     const ICE_CONFIG = {
       iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
@@ -743,8 +765,12 @@
     let pc = null;
     let localStream = null;
     let peerId = null;
-    let pendingOffer = null;
+    let pendingOffer = null;      // {from, offer, video}
     let pendingCandidates = [];
+    let callVideo = true;         // is the current call a video call?
+    let callTimer = null;
+    let callStart = 0;
+    let callConnected = false;
 
     function nameOf(id) {
       const c = contactOf(id);
@@ -756,9 +782,39 @@
       $("callView").classList.remove("hidden");
     }
 
-    async function getMedia() {
-      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      $("localVideo").srcObject = localStream;
+    // prepares the call screen for a video or a voice-only call
+    function setCallUI(isVideo, id) {
+      callVideo = isVideo;
+      $("callView").classList.toggle("voice-mode", !isVideo);
+      $("callVoice").classList.toggle("hidden", isVideo);
+      $("localVideo").classList.toggle("hidden", !isVideo);
+      $("camBtn").classList.toggle("hidden", !isVideo);
+      $("remoteVideo").classList.toggle("audio-only", !isVideo);
+      if (!isVideo) {
+        setAvatar("callAvatar", nameOf(id), id, true);
+        $("callName").textContent = nameOf(id);
+      }
+      $("muteBtn").textContent = "🎤 Mute";
+      $("muteBtn").classList.remove("off");
+      $("camBtn").textContent = "📷 Camera off";
+      $("camBtn").classList.remove("off");
+    }
+
+    async function getMedia(withVideo) {
+      localStream = await navigator.mediaDevices.getUserMedia({ video: withVideo, audio: true });
+      if (withVideo) $("localVideo").srcObject = localStream;
+    }
+
+    function updateCallTimer() {
+      $("callStatus").textContent = "Connected · " + fmtDur(Math.floor((Date.now() - callStart) / 1000));
+    }
+
+    function markConnected() {
+      if (callConnected) return;
+      callConnected = true;
+      callStart = Date.now();
+      updateCallTimer();
+      callTimer = setInterval(updateCallTimer, 1000);
     }
 
     function createPC() {
@@ -771,11 +827,13 @@
 
       pc.ontrack = (e) => {
         $("remoteVideo").srcObject = e.streams[0];
-        $("callStatus").textContent = "Connected";
       };
 
       pc.onconnectionstatechange = () => {
-        if (pc && pc.connectionState === "failed") {
+        if (!pc) return;
+        if (pc.connectionState === "connected") markConnected();
+        if (pc.connectionState === "failed") {
+          clearInterval(callTimer);
           $("callStatus").textContent = "Connection failed";
         }
       };
@@ -791,6 +849,9 @@
     function cleanupCall() {
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+      clearInterval(callTimer);
+      callTimer = null;
+      callConnected = false;
       peerId = null;
       pendingCandidates = [];
       $("localVideo").srcObject = null;
@@ -798,24 +859,26 @@
       $("callView").classList.add("hidden");
     }
 
-    async function startCall(id) {
+    async function startCall(id, withVideo) {
       if (peerId || pendingOffer) return;
       peerId = id;
       try {
-        await getMedia();
+        await getMedia(withVideo);
       } catch (e) {
-        alert("Camera/microphone not available: " + e.message);
+        alert((withVideo ? "Camera/microphone" : "Microphone") + " not available: " + e.message);
         cleanupCall();
         return;
       }
+      setCallUI(withVideo, id);
       showCall("Calling " + nameOf(id) + "...");
       createPC();
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      socket.emit("call-offer", { to: id, offer });
+      socket.emit("call-offer", { to: id, offer, video: withVideo });
     }
 
-    $("callBtn").onclick = () => { if (active) startCall(active); };
+    $("callBtn").onclick = () => { if (active) startCall(active, true); };
+    $("voiceBtn").onclick = () => { if (active) startCall(active, false); };
 
     socket.on("call-answer", async ({ from, answer }) => {
       if (!pc || from !== peerId) return;
@@ -823,30 +886,32 @@
       await flushCandidates();
     });
 
-    socket.on("call-offer", ({ from, offer }) => {
+    socket.on("call-offer", ({ from, offer, video }) => {
       if (peerId || pendingOffer) {
         socket.emit("call-reject", { to: from });
         return;
       }
-      pendingOffer = { from, offer };
+      pendingOffer = { from, offer, video: video !== false };
       $("incomingName").textContent = nameOf(from);
+      $("incomingType").textContent = pendingOffer.video ? "video" : "voice";
       $("incoming").classList.remove("hidden");
     });
 
     $("acceptBtn").onclick = async () => {
       if (!pendingOffer) return;
-      const { from, offer } = pendingOffer;
+      const { from, offer, video } = pendingOffer;
       pendingOffer = null;
       $("incoming").classList.add("hidden");
       peerId = from;
       try {
-        await getMedia();
+        await getMedia(video);
       } catch (e) {
-        alert("Camera/microphone not available: " + e.message);
+        alert((video ? "Camera/microphone" : "Microphone") + " not available: " + e.message);
         socket.emit("call-reject", { to: from });
         cleanupCall();
         return;
       }
+      setCallUI(video, from);
       showCall("Connecting...");
       createPC();
       await pc.setRemoteDescription(offer);
@@ -886,6 +951,25 @@
         $("incoming").classList.add("hidden");
       }
     });
+
+    // ----- In-call controls -----
+    $("muteBtn").onclick = () => {
+      if (!localStream) return;
+      const t = localStream.getAudioTracks()[0];
+      if (!t) return;
+      t.enabled = !t.enabled;
+      $("muteBtn").textContent = t.enabled ? "🎤 Mute" : "🔇 Unmute";
+      $("muteBtn").classList.toggle("off", !t.enabled);
+    };
+
+    $("camBtn").onclick = () => {
+      if (!localStream) return;
+      const t = localStream.getVideoTracks()[0];
+      if (!t) return;
+      t.enabled = !t.enabled;
+      $("camBtn").textContent = t.enabled ? "📷 Camera off" : "🚫 Camera on";
+      $("camBtn").classList.toggle("off", !t.enabled);
+    };
 
     $("endBtn").onclick = () => {
       if (peerId) socket.emit("call-end", { to: peerId });
