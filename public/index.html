@@ -72,6 +72,7 @@
     .user .name { font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
     .user .time { font-size: 11px; color: var(--muted); font-weight: 400; }
     .user .prev { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user.has-unread .prev { color: var(--text); font-weight: 600; }
     .badge { background: var(--accent); color: #fff; border-radius: 12px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
 
     .req { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -97,6 +98,8 @@
     .msg audio { width: 100%; height: 36px; display: block; }
     .mine { align-self: flex-end; background: #15803d; border-bottom-right-radius: 4px; }
     .theirs { align-self: flex-start; background: var(--panel2); border-bottom-left-radius: 4px; }
+    .sys { align-self: center; background: #1e293b; color: var(--muted); font-size: 12px;
+           padding: 5px 12px; border-radius: 999px; }
     #sendRow, #recBar { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
                         background: var(--panel); border-top: 1px solid var(--line); }
     .rec-info { display: flex; align-items: center; gap: 8px; font-size: 15px; }
@@ -302,10 +305,11 @@
     const $ = (id) => document.getElementById(id);
 
     let me = null;          // {id, name, email, about, created}
-    let contacts = [];      // [{id, name, about, online}]
+    let contacts = [];      // [{id, name, about, online, unread}]
     let incoming = [];      // [{id, name, about}]
     let active = null;      // userId of the open chat
-    const chats = {};       // userId -> [{mine, text | voice, url, duration, t}]
+    // userId -> [{mine, type: "text"|"voice"|"call", text, url, duration, video, ts}]
+    const chats = {};
     const unread = {};      // userId -> count
 
     // ---------- Helpers ----------
@@ -315,8 +319,11 @@
     function fmtDur(s) {
       return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
     }
-    function nowTime() {
-      return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    function fmtTs(ts) {
+      const d = new Date(ts);
+      const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      if (d.toDateString() === new Date().toDateString()) return t;
+      return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + t;
     }
     function makeAvatar(name, id, big) {
       const d = document.createElement("div");
@@ -333,6 +340,11 @@
     function contactOf(id) {
       return contacts.find((c) => c.id === id);
     }
+    function addLocal(id, entry) {
+      (chats[id] ||= []).push(entry);
+      if (active === id) renderMsgs();
+      renderContacts();
+    }
 
     function showApp() {
       $("auth").classList.add("hidden");
@@ -342,6 +354,58 @@
     function showLogin() {
       $("app").classList.add("hidden");
       $("auth").classList.remove("hidden");
+    }
+
+    // ---------- Sounds (ringtones) ----------
+    let audioCtx = null;
+    let ringTimer = null;
+
+    function initAudio() {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+      } catch (e) { /* audio not available */ }
+    }
+    // browsers only allow sound after the user has touched the page once
+    document.addEventListener("click", initAudio);
+    document.addEventListener("touchstart", initAudio);
+
+    function tone(freq, start, dur) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      o.connect(g);
+      g.connect(audioCtx.destination);
+      o.start(start);
+      o.stop(start + dur + 0.05);
+    }
+
+    function ringOnce(kind) {
+      const t = audioCtx.currentTime;
+      if (kind === "incoming") {
+        tone(880, t, 0.35); tone(660, t + 0.4, 0.35);
+        tone(880, t + 0.9, 0.35); tone(660, t + 1.3, 0.35);
+      } else {
+        tone(440, t, 1.0); tone(480, t, 1.0);    // ringback tone for the caller
+      }
+    }
+
+    function ringStart(kind) {
+      ringStop();
+      initAudio();
+      if (!audioCtx) return;
+      ringOnce(kind);
+      ringTimer = setInterval(() => ringOnce(kind), kind === "incoming" ? 3000 : 3500);
+    }
+
+    function ringStop() {
+      clearInterval(ringTimer);
+      ringTimer = null;
+      try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) { /* ignore */ }
     }
 
     // ---------- Auth ----------
@@ -448,11 +512,14 @@
       me = s.me;
       contacts = s.contacts;
       incoming = s.incoming;
+      contacts.forEach((c) => { unread[c.id] = c.unread || 0; });
+      if (active) unread[active] = 0;
 
       const peerOnline = contacts.some((c) => c.id === peerId && c.online);
       if (peerId && !peerOnline) cleanupCall();
       if (pendingOffer && !contacts.some((c) => c.id === pendingOffer.from && c.online)) {
         pendingOffer = null;
+        ringStop();
         $("incoming").classList.add("hidden");
       }
       if (active && !contacts.some((c) => c.id === active)) closeChat();
@@ -490,11 +557,20 @@
     }
 
     function previewOf(m) {
-      return (m.mine ? "You: " : "") + (m.voice ? "🎤 Voice message" : m.text);
+      const who = m.mine ? "You: " : "";
+      if (m.type === "voice") return who + "🎤 Voice message";
+      if (m.type === "call") return m.mine ? "📞 Call not answered" : "📞 Missed " + (m.video ? "video" : "voice") + " call";
+      return who + m.text;
+    }
+
+    function updateTitle() {
+      const n = Object.values(unread).reduce((a, b) => a + b, 0);
+      document.title = (n ? "(" + n + ") " : "") + "NGN Connect";
     }
 
     function renderContacts() {
       $("count").textContent = contacts.length;
+      updateTitle();
       const listEl = $("list");
       listEl.innerHTML = "";
       if (!contacts.length) {
@@ -504,10 +580,14 @@
         listEl.append(e);
         return;
       }
-      const sorted = [...contacts].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+      const sorted = [...contacts].sort((a, b) => {
+        const la = (chats[a.id] || []).slice(-1)[0];
+        const lb = (chats[b.id] || []).slice(-1)[0];
+        return ((lb ? lb.ts : 0) - (la ? la.ts : 0)) || (b.online - a.online) || a.name.localeCompare(b.name);
+      });
       sorted.forEach((c) => {
         const row = document.createElement("div");
-        row.className = "user" + (c.id === active ? " active" : "");
+        row.className = "user" + (c.id === active ? " active" : "") + (unread[c.id] ? " has-unread" : "");
 
         const wrap = document.createElement("div");
         wrap.className = "avwrap";
@@ -524,7 +604,7 @@
         nmText.textContent = c.name;
         const tm = document.createElement("span");
         tm.className = "time";
-        tm.textContent = last ? last.t : "";
+        tm.textContent = last ? fmtTs(last.ts) : "";
         nm.append(nmText, tm);
         const prev = document.createElement("div");
         prev.className = "prev";
@@ -548,6 +628,7 @@
       if (active && active !== id) stopRecording(true);
       active = id;
       unread[id] = 0;
+      socket.emit("read", id);
       $("typing").textContent = "";
       $("emptyState").classList.add("hidden");
       $("chatPane").classList.remove("hidden");
@@ -572,9 +653,7 @@
       if (!c) return;
       setAvatar("chatAvatar", c.name, c.id, false);
       $("chatName").textContent = c.name;
-      $("chatSub").textContent = c.online ? "● online" : "offline";
-      $("callBtn").disabled = !c.online;
-      $("voiceBtn").disabled = !c.online;
+      $("chatSub").textContent = c.online ? "● online" : "offline · messages will be delivered when they are back";
     }
 
     $("backBtn").onclick = closeChat;
@@ -584,8 +663,17 @@
       box.innerHTML = "";
       (chats[active] || []).forEach((m) => {
         const d = document.createElement("div");
-        d.className = "msg " + (m.mine ? "mine" : "theirs") + (m.voice ? " voice" : "");
-        if (m.voice) {
+
+        if (m.type === "call") {
+          d.className = "sys";
+          d.textContent = "📞 " + (m.mine ? "Call not answered" : "Missed " + (m.video ? "video" : "voice") + " call") +
+            " · " + fmtTs(m.ts);
+          box.append(d);
+          return;
+        }
+
+        d.className = "msg " + (m.mine ? "mine" : "theirs") + (m.type === "voice" ? " voice" : "");
+        if (m.type === "voice") {
           const a = document.createElement("audio");
           a.controls = true;
           a.preload = "metadata";
@@ -596,7 +684,7 @@
         }
         const t = document.createElement("span");
         t.className = "t";
-        t.textContent = m.t + (m.voice ? " · " + fmtDur(m.duration) : "");
+        t.textContent = fmtTs(m.ts) + (m.type === "voice" ? " · " + fmtDur(m.duration) : "");
         d.append(t);
         box.append(d);
       });
@@ -606,14 +694,10 @@
     function sendMsg() {
       const text = $("msgInput").value.trim();
       if (!text || !active) return;
-      const c = contactOf(active);
-      if (!c || !c.online) { alert("This user is offline"); return; }
-      socket.emit("private", { to: active, text });
-      (chats[active] ||= []).push({ mine: true, text, t: nowTime() });
+      socket.emit("private", { to: active, text });     // saved on the server even if they are offline
+      addLocal(active, { mine: true, type: "text", text, ts: Date.now() });
       $("msgInput").value = "";
       socket.emit("typing", { to: active, typing: false });
-      renderMsgs();
-      renderContacts();
     }
 
     $("sendBtn").onclick = sendMsg;
@@ -621,12 +705,22 @@
       if (e.key === "Enter") sendMsg();
     });
 
-    socket.on("private", ({ from, text }) => {
-      (chats[from] ||= []).push({ mine: false, text, t: nowTime() });
-      if (active === from) {
+    // the full chat history arrives after every login/reconnect
+    socket.on("history", (list) => {
+      Object.keys(chats).forEach((k) => delete chats[k]);
+      list.forEach((m) => { (chats[m.with] ||= []).push(m); });
+      if (active) { renderMsgs(); socket.emit("read", active); }
+      renderContacts();
+    });
+
+    // a new message from a contact (text, voice or missed call)
+    socket.on("message", (m) => {
+      (chats[m.with] ||= []).push(m);
+      if (active === m.with) {
         renderMsgs();
+        socket.emit("read", m.with);
       } else {
-        unread[from] = (unread[from] || 0) + 1;
+        unread[m.with] = (unread[m.with] || 0) + 1;
       }
       renderContacts();
     });
@@ -673,8 +767,6 @@
 
     async function startRecording() {
       if (!active || rec) return;
-      const c = contactOf(active);
-      if (!c || !c.online) { alert("This user is offline"); return; }
       if (!window.MediaRecorder) { alert("Voice messages are not supported in this browser"); return; }
 
       try {
@@ -710,15 +802,10 @@
         if (buf.byteLength > 1500000) { alert("This voice message is too long"); return; }
 
         const to = recTo;
-        const target = contactOf(to);
-        if (!target || !target.online) { alert("This user went offline"); return; }
-
         socket.emit("voice", { to, audio: buf, mime: blob.type, duration: dur });
-        (chats[to] ||= []).push({
-          mine: true, voice: true, url: URL.createObjectURL(blob), duration: dur, t: nowTime(),
+        addLocal(to, {
+          mine: true, type: "voice", url: URL.createObjectURL(blob), duration: dur, ts: Date.now(),
         });
-        if (active === to) renderMsgs();
-        renderContacts();
       };
 
       recorder.start();
@@ -741,25 +828,12 @@
     $("recCancel").onclick = () => stopRecording(true);
     $("recSend").onclick = () => stopRecording(false);
 
-    socket.on("voice", ({ from, audio, mime, duration }) => {
-      const blob = new Blob([audio], { type: mime });
-      (chats[from] ||= []).push({
-        mine: false, voice: true, url: URL.createObjectURL(blob), duration, t: nowTime(),
-      });
-      if (active === from) {
-        renderMsgs();
-      } else {
-        unread[from] = (unread[from] || 0) + 1;
-      }
-      renderContacts();
-    });
-
     // =====================================================
     // WebRTC calls (voice + video)
     // =====================================================
     const ICE_CONFIG = {
       iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-      // a TURN server will be added here in the next step
+      // a TURN server will be added here in a later step
     };
 
     let pc = null;
@@ -768,7 +842,9 @@
     let pendingOffer = null;      // {from, offer, video}
     let pendingCandidates = [];
     let callVideo = true;         // is the current call a video call?
+    let isCaller = false;
     let callTimer = null;
+    let callTimeout = null;
     let callStart = 0;
     let callConnected = false;
 
@@ -812,6 +888,8 @@
     function markConnected() {
       if (callConnected) return;
       callConnected = true;
+      ringStop();
+      clearTimeout(callTimeout);
       callStart = Date.now();
       updateCallTimer();
       callTimer = setInterval(updateCallTimer, 1000);
@@ -847,11 +925,15 @@
     }
 
     function cleanupCall() {
+      ringStop();
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
       clearInterval(callTimer);
+      clearTimeout(callTimeout);
       callTimer = null;
+      callTimeout = null;
       callConnected = false;
+      isCaller = false;
       peerId = null;
       pendingCandidates = [];
       $("localVideo").srcObject = null;
@@ -859,9 +941,31 @@
       $("callView").classList.add("hidden");
     }
 
+    // the user pressed "End call" (or nobody answered)
+    function endCallByUser() {
+      const id = peerId;
+      if (id) {
+        const missed = isCaller && !callConnected;     // hung up before it was answered
+        socket.emit("call-end", { to: id, missed, video: callVideo });
+        if (missed) addLocal(id, { mine: true, type: "call", video: callVideo, ts: Date.now() });
+      }
+      cleanupCall();
+    }
+
     async function startCall(id, withVideo) {
       if (peerId || pendingOffer) return;
+
+      const c = contactOf(id);
+      if (!c || !c.online) {
+        // they are offline: leave a missed call in their chat
+        socket.emit("call-missed", { to: id, video: withVideo });
+        addLocal(id, { mine: true, type: "call", video: withVideo, ts: Date.now() });
+        alert(nameOf(id) + " is offline. They will see a missed call when they come back.");
+        return;
+      }
+
       peerId = id;
+      isCaller = true;
       try {
         await getMedia(withVideo);
       } catch (e) {
@@ -871,6 +975,11 @@
       }
       setCallUI(withVideo, id);
       showCall("Calling " + nameOf(id) + "...");
+      ringStart("outgoing");
+      callTimeout = setTimeout(() => {
+        if (peerId === id && isCaller && !callConnected) endCallByUser();   // no answer after 45 s
+      }, 45000);
+
       createPC();
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -895,14 +1004,18 @@
       $("incomingName").textContent = nameOf(from);
       $("incomingType").textContent = pendingOffer.video ? "video" : "voice";
       $("incoming").classList.remove("hidden");
+      ringStart("incoming");
+      try { if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]); } catch (e) { /* ignore */ }
     });
 
     $("acceptBtn").onclick = async () => {
       if (!pendingOffer) return;
+      ringStop();
       const { from, offer, video } = pendingOffer;
       pendingOffer = null;
       $("incoming").classList.add("hidden");
       peerId = from;
+      isCaller = false;
       try {
         await getMedia(video);
       } catch (e) {
@@ -923,6 +1036,7 @@
 
     $("rejectBtn").onclick = () => {
       if (!pendingOffer) return;
+      ringStop();
       socket.emit("call-reject", { to: pendingOffer.from });
       pendingOffer = null;
       pendingCandidates = [];
@@ -945,9 +1059,10 @@
 
     socket.on("call-end", ({ from }) => {
       if (from === peerId) cleanupCall();
-      if (pendingOffer && pendingOffer.from === from) {
+      if (pendingOffer && pendingOffer.from === from) {    // the caller hung up while it was ringing
         pendingOffer = null;
         pendingCandidates = [];
+        ringStop();
         $("incoming").classList.add("hidden");
       }
     });
@@ -971,10 +1086,7 @@
       $("camBtn").classList.toggle("off", !t.enabled);
     };
 
-    $("endBtn").onclick = () => {
-      if (peerId) socket.emit("call-end", { to: peerId });
-      cleanupCall();
-    };
+    $("endBtn").onclick = endCallByUser;
   </script>
 </body>
 </html>
