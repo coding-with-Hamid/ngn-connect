@@ -26,6 +26,7 @@ if (fs.existsSync(DB_FILE)) {
 db.users = db.users || {};
 db.sessions = db.sessions || {};
 db.messages = db.messages || [];
+console.log("Database file:", path.resolve(DB_FILE), "| users:", Object.keys(db.users).length, "| messages:", db.messages.length);
 
 function save() {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
