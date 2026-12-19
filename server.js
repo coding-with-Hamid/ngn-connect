@@ -13,7 +13,7 @@ const io = new Server(server, { maxHttpBufferSize: 2e6 });
 app.use(express.static("public"));
 
 // ---------- Database (simple JSON file) ----------
-const DB_FILE = "data.json";
+const DB_FILE = process.env.DB_FILE || "data.json";
 let db = { users: {}, sessions: {} };
 if (fs.existsSync(DB_FILE)) {
   try { db = JSON.parse(fs.readFileSync(DB_FILE, "utf8")); } catch (e) { console.error(e); }
