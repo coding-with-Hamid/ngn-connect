@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NGN Connect</title>
+  <style>
+    :root {
+      --bg: #0b1220; --panel: #111a2e; --panel2: #17233b; --line: #22314f;
+      --text: #e6edf7; --muted: #8a9bb8; --accent: #22c55e; --blue: #3b82f6; --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--text); }
+    .hidden { display: none !important; }
+    .grow { flex: 1; min-width: 0; }
+    .small { font-size: 13px; color: var(--muted); }
+    input, button { font-size: 15px; border: none; border-radius: 10px; }
+    input { padding: 12px 14px; background: var(--panel2); color: var(--text);
+            border: 1px solid var(--line); outline: none; width: 100%; }
+    input:focus { border-color: var(--blue); }
+    input:disabled { opacity: .6; }
+    label { font-size: 12px; color: var(--muted); display: block; margin: 8px 0 4px; }
+    .btn { padding: 12px 16px; cursor: pointer; color: #fff; font-weight: 600; }
+    .btn.green { background: var(--accent); }
+    .btn.blue { background: var(--blue); }
+    .btn.red { background: var(--danger); }
+    .btn.gray { background: #334155; }
+    .btn:disabled { background: #475569; cursor: not-allowed; opacity: .7; }
+    .full { width: 100%; }
+    .link { background: none; color: #60a5fa; cursor: pointer; padding: 8px; width: 100%; margin-top: 6px; }
+    .icon { background: var(--panel2); color: var(--text); width: 42px; height: 42px;
+            cursor: pointer; font-size: 18px; flex-shrink: 0; }
+
+    .avatar { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center;
+              justify-content: center; font-weight: 700; color: #fff; flex-shrink: 0; }
+    .avatar.big { width: 88px; height: 88px; font-size: 36px; margin: 0 auto 10px; }
+
+    /* ---------- Auth ---------- */
+    #auth { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 16px;
+            background: radial-gradient(1000px 500px at 50% -10%, #1e3a8a55, transparent), var(--bg); }
+    .auth-card { width: 100%; max-width: 400px; background: var(--panel); border: 1px solid var(--line);
+                 border-radius: 16px; padding: 28px 24px; box-shadow: 0 20px 60px #0008; }
+    .logo { font-size: 40px; text-align: center; }
+    .auth-card h1 { text-align: center; margin: 6px 0 2px; font-size: 26px; }
+    .tag { text-align: center; color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+    .auth-card h3 { margin: 0 0 10px; }
+    .auth-card input { margin-bottom: 10px; }
+    #err { color: #f87171; min-height: 20px; font-size: 14px; margin: 8px 0 0; text-align: center; }
+
+    /* ---------- Dashboard layout ---------- */
+    .layout { display: grid; grid-template-columns: 340px 1fr; height: 100dvh; }
+    #sidebar { background: var(--panel); border-right: 1px solid var(--line);
+               display: flex; flex-direction: column; min-height: 0; }
+    .side-head { display: flex; align-items: center; gap: 12px; padding: 14px; border-bottom: 1px solid var(--line); }
+    .side-section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+    .add-row { display: flex; gap: 8px; }
+    #addMsg { font-size: 13px; min-height: 16px; margin: 6px 0 0; }
+    .sec-title { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+    .pad { padding: 12px 14px 0; }
+    .list { flex: 1; overflow-y: auto; padding: 8px; min-height: 0; }
+    .empty-list { color: var(--muted); font-size: 14px; padding: 12px; }
+
+    .user { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px;
+            cursor: pointer; margin-bottom: 2px; }
+    .user:hover { background: var(--panel2); }
+    .user.active { background: #1d3a6b; }
+    .user .avwrap { position: relative; }
+    .status { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; border-radius: 50%;
+              background: #64748b; border: 2px solid var(--panel); }
+    .status.on { background: var(--accent); }
+    .user .name { font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
+    .user .time { font-size: 11px; color: var(--muted); font-weight: 400; }
+    .user .prev { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { background: var(--accent); color: #fff; border-radius: 12px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
+
+    .req { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .req span { flex: 1; font-size: 14px; }
+    .req button { padding: 7px 10px; font-size: 13px; cursor: pointer; color: #fff; }
+    .acc { background: var(--accent); }
+    .dec { background: var(--danger); }
+
+    /* ---------- Main (chat) ---------- */
+    #main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100dvh;
+            background: linear-gradient(180deg, #0d1628, var(--bg)); }
+    #emptyState { margin: auto; text-align: center; color: var(--muted); padding: 20px; }
+    #emptyState .big { font-size: 56px; }
+    #chatPane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+    #chatHead { display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+                background: var(--panel); border-bottom: 1px solid var(--line); }
+    #backBtn { display: none; }
+    #typing { font-size: 12px; color: var(--accent); min-height: 18px; padding: 4px 16px 0; }
+    #msgs { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+    .msg { max-width: 75%; padding: 8px 12px 6px; border-radius: 14px; word-wrap: break-word; line-height: 1.35; }
+    .msg .t { display: block; font-size: 10px; opacity: .65; text-align: right; margin-top: 2px; }
+    .msg.voice { min-width: 240px; }
+    .msg audio { width: 100%; height: 36px; display: block; }
+    .mine { align-self: flex-end; background: #15803d; border-bottom-right-radius: 4px; }
+    .theirs { align-self: flex-start; background: var(--panel2); border-bottom-left-radius: 4px; }
+    #sendRow, #recBar { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+                        background: var(--panel); border-top: 1px solid var(--line); }
+    .rec-info { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+    .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: blink 1s infinite; }
+    @keyframes blink { 50% { opacity: .2; } }
+
+    /* ---------- Modal (profile) ---------- */
+    .modal { position: fixed; inset: 0; background: #000a; z-index: 30; display: flex;
+             align-items: center; justify-content: center; padding: 12px; }
+    .modal-card { width: 100%; max-width: 380px; max-height: 94dvh; overflow-y: auto;
+                  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+    .numTxt { font-size: 22px; letter-spacing: 2px; color: var(--accent); text-align: center; margin: 4px 0; }
+    #profMsg { font-size: 13px; min-height: 16px; margin: 8px 0 0; text-align: center; }
+
+    /* ---------- Call ---------- */
+    #callView { position: fixed; inset: 0; background: #000; z-index: 40; }
+    #remoteVideo { width: 100%; height: 100%; object-fit: contain; background: #000; }
+    #localVideo { position: absolute; right: 12px; bottom: 100px; width: 120px; border-radius: 10px;
+                  border: 2px solid #fff; background: #111; }
+    #callStatus { position: absolute; top: 16px; left: 0; right: 0; text-align: center;
+                  color: #fff; font-size: 18px; text-shadow: 0 0 6px #000; }
+    #endBtn { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); padding: 14px 30px; }
+    #incoming { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 50;
+                background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+                padding: 16px 20px; text-align: center; min-width: 270px; box-shadow: 0 10px 40px #000a; }
+    #incoming .btn { margin: 10px 5px 0; }
+
+    /* ---------- Mobile ---------- */
+    @media (max-width: 767px) {
+      .layout { grid-template-columns: 1fr; }
+      #main { display: none; }
+      .layout.chat-open #sidebar { display: none; }
+      .layout.chat-open #main { display: flex; }
+      #backBtn { display: block; }
+      .msg { max-width: 88%; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ===== Register / Login ===== -->
+  <div id="auth">
+    <div class="auth-card">
+      <div class="logo">📡</div>
+      <h1>NGN Connect</h1>
+      <p class="tag">Chat • Voice • Video on one IP network</p>
+
+      <div id="regForm">
+        <h3>Create a new account</h3>
+        <input id="regName" placeholder="Full name" maxlength="20" />
+        <input id="regEmail" type="email" placeholder="Email" />
+        <input id="regPass" type="password" placeholder="Password (min 6 characters)" />
+        <input id="regAbout" placeholder="About (optional)" maxlength="60" />
+        <button class="btn green full" id="regBtn">Register</button>
+        <button class="link" id="toLogin">Already have an account? Log in</button>
+      </div>
+
+      <div id="loginForm" class="hidden">
+        <h3>Log in</h3>
+        <input id="loginEmail" type="email" placeholder="Email" />
+        <input id="loginPass" type="password" placeholder="Password" />
+        <button class="btn green full" id="loginBtn">Log in</button>
+        <button class="link" id="toReg">Create a new account</button>
+      </div>
+      <p id="err"></p>
+    </div>
+  </div>
+
+  <!-- ===== Dashboard ===== -->
+  <div id="app" class="hidden">
+    <div class="layout" id="layout">
+
+      <aside id="sidebar">
+        <div class="side-head">
+          <div id="topAvatar"></div>
+          <div class="grow">
+            <b id="meName"></b>
+            <div class="small">📞 <span id="meId"></span></div>
+          </div>
+          <button class="icon" id="profileBtn" title="Profile">⚙</button>
+        </div>
+
+        <div class="side-section">
+          <div class="sec-title">Add a contact</div>
+          <div class="add-row">
+            <input id="addId" placeholder="Friend's number" inputmode="numeric" maxlength="14" />
+            <button class="btn green" id="addBtn">Add</button>
+          </div>
+          <p id="addMsg"></p>
+        </div>
+
+        <div id="reqBox" class="side-section hidden">
+          <div class="sec-title">Requests</div>
+          <div id="reqList"></div>
+        </div>
+
+        <div class="sec-title pad">Contacts (<span id="count">0</span>)</div>
+        <div id="list" class="list"></div>
+      </aside>
+
+      <main id="main">
+        <div id="emptyState">
+          <div class="big">💬</div>
+          <h2>NGN Connect</h2>
+          <p>Select a contact on the left to start chatting or calling.</p>
+        </div>
+
+        <section id="chatPane" class="hidden">
+          <div id="chatHead">
+            <button class="icon" id="backBtn">&larr;</button>
+            <div id="chatAvatar"></div>
+            <div class="grow">
+              <b id="chatName"></b>
+              <div class="small" id="chatSub"></div>
+            </div>
+            <button class="btn blue" id="callBtn">📹 Video call</button>
+          </div>
+          <div id="typing"></div>
+          <div id="msgs"></div>
+
+          <div id="sendRow">
+            <input id="msgInput" placeholder="Type a message..." maxlength="500" />
+            <button class="icon" id="micBtn" title="Record a voice message">🎤</button>
+            <button class="btn green" id="sendBtn">Send</button>
+          </div>
+
+          <div id="recBar" class="hidden">
+            <button class="btn gray" id="recCancel">🗑 Cancel</button>
+            <div class="grow rec-info"><span class="rec-dot"></span> Recording <span id="recTime">0:00</span></div>
+            <button class="btn green" id="recSend">Send ➤</button>
+          </div>
+        </section>
+      </main>
+
+    </div>
+  </div>
+
+  <!-- ===== Profile modal ===== -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-card">
+      <div id="profAvatar"></div>
+      <div class="small" style="text-align:center">My NGN number</div>
+      <div class="numTxt" id="profNumber"></div>
+      <button class="btn gray full" id="copyBtn" style="margin:8px 0 4px">Copy number</button>
+      <div class="small" style="text-align:center">Share this number with friends so they can connect with you</div>
+
+      <label>Name</label>
+      <input id="profName" maxlength="20" />
+      <label>About</label>
+      <input id="profAbout" maxlength="60" />
+      <label>Email</label>
+      <input id="profEmail" disabled />
+      <div class="small" id="profSince" style="margin:8px 0 12px"></div>
+
+      <button class="btn green full" id="saveProf">Save</button>
+      <p id="profMsg"></p>
+      <div style="display:flex; gap:8px; margin-top:8px">
+        <button class="btn gray full" id="profClose">Close</button>
+        <button class="btn red full" id="logoutBtn">Log out</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Incoming call popup -->
+  <div id="incoming" class="hidden">
+    <div><b id="incomingName"></b> is calling (video)</div>
+    <button class="btn green" id="acceptBtn">Accept</button>
+    <button class="btn red" id="rejectBtn">Decline</button>
+  </div>
+
+  <!-- Call screen -->
+  <div id="callView" class="hidden">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <video id="localVideo" autoplay playsinline muted></video>
+    <div id="callStatus"></div>
+    <button class="btn red" id="endBtn">End call</button>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const $ = (id) => document.getElementById(id);
+
+    let me = null;          // {id, name, email, about, created}
+    let contacts = [];      // [{id, name, about, online}]
+    let incoming = [];      // [{id, name, about}]
+    let active = null;      // userId of the open chat
+    const chats = {};       // userId -> [{mine, text | voice, url, duration, t}]
+    const unread = {};      // userId -> count
+
+    // ---------- Helpers ----------
+    function fmt(n) {
+      return String(n).replace(/(\d{3})(\d{3})(\d{4})/, "$1 $2 $3");
+    }
+    function fmtDur(s) {
+      return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    }
+    function nowTime() {
+      return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+    function makeAvatar(name, id, big) {
+      const d = document.createElement("div");
+      d.className = "avatar" + (big ? " big" : "");
+      d.textContent = (name || "?").trim().charAt(0).toUpperCase();
+      d.style.background = "hsl(" + (parseInt(String(id).slice(-3), 10) % 360) + ",55%,45%)";
+      return d;
+    }
+    function setAvatar(containerId, name, id, big) {
+      const c = $(containerId);
+      c.innerHTML = "";
+      c.append(makeAvatar(name, id, big));
+    }
+    function contactOf(id) {
+      return contacts.find((c) => c.id === id);
+    }
+
+    function showApp() {
+      $("auth").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      $("err").textContent = "";
+    }
+    function showLogin() {
+      $("app").classList.add("hidden");
+      $("auth").classList.remove("hidden");
+    }
+
+    // ---------- Auth ----------
+    $("toLogin").onclick = () => {
+      $("regForm").classList.add("hidden");
+      $("loginForm").classList.remove("hidden");
+      $("err").textContent = "";
+    };
+    $("toReg").onclick = () => {
+      $("loginForm").classList.add("hidden");
+      $("regForm").classList.remove("hidden");
+      $("err").textContent = "";
+    };
+
+    // the login is remembered after refresh/reconnect (separately for each tab)
+    socket.on("connect", () => {
+      const t = sessionStorage.getItem("token");
+      if (!t) return;
+      socket.emit("resume", t, (res) => {
+        if (res.ok) showApp();
+        else { sessionStorage.removeItem("token"); showLogin(); }
+      });
+    });
+
+    $("regBtn").onclick = () => {
+      socket.emit("register", {
+        name: $("regName").value,
+        email: $("regEmail").value,
+        password: $("regPass").value,
+        about: $("regAbout").value,
+      }, (res) => {
+        if (!res.ok) { $("err").textContent = res.error; return; }
+        sessionStorage.setItem("token", res.token);
+        showApp();
+        alert("Account created!\nYour NGN number: " + fmt(res.id) + "\nShare this number with your friends.");
+      });
+    };
+
+    $("loginBtn").onclick = () => {
+      socket.emit("login", {
+        email: $("loginEmail").value,
+        password: $("loginPass").value,
+      }, (res) => {
+        if (!res.ok) { $("err").textContent = res.error; return; }
+        sessionStorage.setItem("token", res.token);
+        showApp();
+      });
+    };
+
+    $("logoutBtn").onclick = () => {
+      sessionStorage.removeItem("token");
+      location.reload();
+    };
+
+    socket.on("kicked", () => {
+      sessionStorage.removeItem("token");
+      alert("Your account was opened in another place.");
+      location.reload();
+    });
+
+    // ---------- Profile ----------
+    function openProfile() {
+      $("profName").value = me.name;
+      $("profAbout").value = me.about;
+      $("profEmail").value = me.email;
+      $("profSince").textContent = "Member since: " + new Date(me.created).toLocaleDateString();
+      $("profNumber").textContent = fmt(me.id);
+      setAvatar("profAvatar", me.name, me.id, true);
+      $("profMsg").textContent = "";
+      $("profileModal").classList.remove("hidden");
+    }
+    $("profileBtn").onclick = openProfile;
+    $("topAvatar").onclick = openProfile;
+    $("profClose").onclick = () => $("profileModal").classList.add("hidden");
+    $("profileModal").addEventListener("click", (e) => {
+      if (e.target === $("profileModal")) $("profileModal").classList.add("hidden");
+    });
+
+    $("saveProf").onclick = () => {
+      socket.emit("update-profile", { name: $("profName").value, about: $("profAbout").value }, (res) => {
+        $("profMsg").style.color = res.ok ? "#22c55e" : "#f87171";
+        $("profMsg").textContent = res.ok ? "Profile saved" : res.error;
+        if (res.ok) setAvatar("profAvatar", $("profName").value.trim(), me.id, true);
+      });
+    };
+
+    $("copyBtn").onclick = () => {
+      try { navigator.clipboard.writeText(me.id); $("copyBtn").textContent = "Copied"; }
+      catch (e) { alert("Number: " + me.id); }
+      setTimeout(() => ($("copyBtn").textContent = "Copy number"), 1500);
+    };
+
+    // ---------- Contacts ----------
+    $("addBtn").onclick = () => {
+      socket.emit("add-contact", $("addId").value, (res) => {
+        $("addMsg").style.color = res.ok ? "#22c55e" : "#f87171";
+        $("addMsg").textContent = res.ok ? res.msg : res.error;
+        if (res.ok) $("addId").value = "";
+      });
+    };
+    $("addId").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addBtn").click(); });
+
+    socket.on("state", (s) => {
+      me = s.me;
+      contacts = s.contacts;
+      incoming = s.incoming;
+
+      const peerOnline = contacts.some((c) => c.id === peerId && c.online);
+      if (peerId && !peerOnline) cleanupCall();
+      if (pendingOffer && !contacts.some((c) => c.id === pendingOffer.from && c.online)) {
+        pendingOffer = null;
+        $("incoming").classList.add("hidden");
+      }
+      if (active && !contacts.some((c) => c.id === active)) closeChat();
+
+      renderAll();
+    });
+
+    function renderAll() {
+      $("meName").textContent = me.name;
+      $("meId").textContent = fmt(me.id);
+      setAvatar("topAvatar", me.name, me.id, false);
+      renderRequests();
+      renderContacts();
+      updateChatHead();
+    }
+
+    function renderRequests() {
+      $("reqBox").classList.toggle("hidden", incoming.length === 0);
+      const box = $("reqList");
+      box.innerHTML = "";
+      incoming.forEach((r) => {
+        const row = document.createElement("div");
+        row.className = "req";
+        const label = document.createElement("span");
+        label.textContent = r.name + " (" + fmt(r.id) + ")";
+        const ok = document.createElement("button");
+        ok.className = "acc"; ok.textContent = "Accept";
+        ok.onclick = () => socket.emit("accept", r.id);
+        const no = document.createElement("button");
+        no.className = "dec"; no.textContent = "Decline";
+        no.onclick = () => socket.emit("decline", r.id);
+        row.append(label, ok, no);
+        box.append(row);
+      });
+    }
+
+    function previewOf(m) {
+      return (m.mine ? "You: " : "") + (m.voice ? "🎤 Voice message" : m.text);
+    }
+
+    function renderContacts() {
+      $("count").textContent = contacts.length;
+      const listEl = $("list");
+      listEl.innerHTML = "";
+      if (!contacts.length) {
+        const e = document.createElement("div");
+        e.className = "empty-list";
+        e.textContent = "No contacts yet. Enter a friend's number above.";
+        listEl.append(e);
+        return;
+      }
+      const sorted = [...contacts].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+      sorted.forEach((c) => {
+        const row = document.createElement("div");
+        row.className = "user" + (c.id === active ? " active" : "");
+
+        const wrap = document.createElement("div");
+        wrap.className = "avwrap";
+        const st = document.createElement("span");
+        st.className = "status" + (c.online ? " on" : "");
+        wrap.append(makeAvatar(c.name, c.id, false), st);
+
+        const info = document.createElement("div");
+        info.className = "grow";
+        const last = (chats[c.id] || []).slice(-1)[0];
+        const nm = document.createElement("div");
+        nm.className = "name";
+        const nmText = document.createElement("span");
+        nmText.textContent = c.name;
+        const tm = document.createElement("span");
+        tm.className = "time";
+        tm.textContent = last ? last.t : "";
+        nm.append(nmText, tm);
+        const prev = document.createElement("div");
+        prev.className = "prev";
+        prev.textContent = last ? previewOf(last) : (c.about || fmt(c.id));
+        info.append(nm, prev);
+
+        row.append(wrap, info);
+        if (unread[c.id]) {
+          const b = document.createElement("span");
+          b.className = "badge";
+          b.textContent = unread[c.id];
+          row.append(b);
+        }
+        row.onclick = () => openChat(c.id);
+        listEl.append(row);
+      });
+    }
+
+    // ---------- Chat ----------
+    function openChat(id) {
+      if (active && active !== id) stopRecording(true);
+      active = id;
+      unread[id] = 0;
+      $("typing").textContent = "";
+      $("emptyState").classList.add("hidden");
+      $("chatPane").classList.remove("hidden");
+      $("layout").classList.add("chat-open");
+      updateChatHead();
+      renderMsgs();
+      renderContacts();
+      $("msgInput").focus();
+    }
+
+    function closeChat() {
+      stopRecording(true);
+      active = null;
+      $("chatPane").classList.add("hidden");
+      $("emptyState").classList.remove("hidden");
+      $("layout").classList.remove("chat-open");
+      renderContacts();
+    }
+
+    function updateChatHead() {
+      const c = contactOf(active);
+      if (!c) return;
+      setAvatar("chatAvatar", c.name, c.id, false);
+      $("chatName").textContent = c.name;
+      $("chatSub").textContent = c.online ? "● online" : "offline";
+      $("callBtn").disabled = !c.online;
+    }
+
+    $("backBtn").onclick = closeChat;
+
+    function renderMsgs() {
+      const box = $("msgs");
+      box.innerHTML = "";
+      (chats[active] || []).forEach((m) => {
+        const d = document.createElement("div");
+        d.className = "msg " + (m.mine ? "mine" : "theirs") + (m.voice ? " voice" : "");
+        if (m.voice) {
+          const a = document.createElement("audio");
+          a.controls = true;
+          a.preload = "metadata";
+          a.src = m.url;
+          d.append(a);
+        } else {
+          d.append(document.createTextNode(m.text));
+        }
+        const t = document.createElement("span");
+        t.className = "t";
+        t.textContent = m.t + (m.voice ? " · " + fmtDur(m.duration) : "");
+        d.append(t);
+        box.append(d);
+      });
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function sendMsg() {
+      const text = $("msgInput").value.trim();
+      if (!text || !active) return;
+      const c = contactOf(active);
+      if (!c || !c.online) { alert("This user is offline"); return; }
+      socket.emit("private", { to: active, text });
+      (chats[active] ||= []).push({ mine: true, text, t: nowTime() });
+      $("msgInput").value = "";
+      socket.emit("typing", { to: active, typing: false });
+      renderMsgs();
+      renderContacts();
+    }
+
+    $("sendBtn").onclick = sendMsg;
+    $("msgInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendMsg();
+    });
+
+    socket.on("private", ({ from, text }) => {
+      (chats[from] ||= []).push({ mine: false, text, t: nowTime() });
+      if (active === from) {
+        renderMsgs();
+      } else {
+        unread[from] = (unread[from] || 0) + 1;
+      }
+      renderContacts();
+    });
+
+    let typingTimer = null;
+    $("msgInput").addEventListener("input", () => {
+      if (!active) return;
+      socket.emit("typing", { to: active, typing: true });
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => {
+        socket.emit("typing", { to: active, typing: false });
+      }, 1500);
+    });
+
+    socket.on("typing", ({ from, typing }) => {
+      if (from === active) $("typing").textContent = typing ? "typing..." : "";
+    });
+
+    // =====================================================
+    // Voice messages
+    // =====================================================
+    const MIME_LIST = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+    let rec = null;           // MediaRecorder
+    let recStream = null;
+    let recChunks = [];
+    let recStart = 0;
+    let recTimer = null;
+    let recTo = null;
+    let recCancelled = false;
+
+    function pickMime() {
+      if (!window.MediaRecorder) return "";
+      return MIME_LIST.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    }
+
+    function showRecBar(on) {
+      $("sendRow").classList.toggle("hidden", on);
+      $("recBar").classList.toggle("hidden", !on);
+    }
+
+    function updateRecTimer() {
+      $("recTime").textContent = fmtDur(Math.floor((Date.now() - recStart) / 1000));
+    }
+
+    async function startRecording() {
+      if (!active || rec) return;
+      const c = contactOf(active);
+      if (!c || !c.online) { alert("This user is offline"); return; }
+      if (!window.MediaRecorder) { alert("Voice messages are not supported in this browser"); return; }
+
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        alert("Microphone not available: " + e.message);
+        return;
+      }
+
+      const mime = pickMime();
+      const opts = { audioBitsPerSecond: 32000 };
+      if (mime) opts.mimeType = mime;
+      const recorder = new MediaRecorder(recStream, opts);
+      rec = recorder;
+      recChunks = [];
+      recCancelled = false;
+      recTo = active;
+
+      recorder.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
+
+      recorder.onstop = async () => {
+        recStream.getTracks().forEach((t) => t.stop());
+        clearInterval(recTimer);
+        showRecBar(false);
+        rec = null;
+        if (recCancelled) return;
+
+        const dur = Math.round((Date.now() - recStart) / 1000);
+        if (dur < 1) return;
+
+        const blob = new Blob(recChunks, { type: recorder.mimeType || mime || "audio/webm" });
+        const buf = await blob.arrayBuffer();
+        if (buf.byteLength > 1500000) { alert("This voice message is too long"); return; }
+
+        const to = recTo;
+        const target = contactOf(to);
+        if (!target || !target.online) { alert("This user went offline"); return; }
+
+        socket.emit("voice", { to, audio: buf, mime: blob.type, duration: dur });
+        (chats[to] ||= []).push({
+          mine: true, voice: true, url: URL.createObjectURL(blob), duration: dur, t: nowTime(),
+        });
+        if (active === to) renderMsgs();
+        renderContacts();
+      };
+
+      recorder.start();
+      recStart = Date.now();
+      showRecBar(true);
+      updateRecTimer();
+      recTimer = setInterval(() => {
+        updateRecTimer();
+        if ((Date.now() - recStart) / 1000 >= 120) stopRecording(false);   // max 2 minutes
+      }, 500);
+    }
+
+    function stopRecording(cancel) {
+      if (!rec || rec.state === "inactive") return;
+      recCancelled = cancel;
+      rec.stop();
+    }
+
+    $("micBtn").onclick = startRecording;
+    $("recCancel").onclick = () => stopRecording(true);
+    $("recSend").onclick = () => stopRecording(false);
+
+    socket.on("voice", ({ from, audio, mime, duration }) => {
+      const blob = new Blob([audio], { type: mime });
+      (chats[from] ||= []).push({
+        mine: false, voice: true, url: URL.createObjectURL(blob), duration, t: nowTime(),
+      });
+      if (active === from) {
+        renderMsgs();
+      } else {
+        unread[from] = (unread[from] || 0) + 1;
+      }
+      renderContacts();
+    });
+
+    // =====================================================
+    // WebRTC video call
+    // =====================================================
+    const ICE_CONFIG = {
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      // a TURN server will be added here in the next step
+    };
+
+    let pc = null;
+    let localStream = null;
+    let peerId = null;
+    let pendingOffer = null;
+    let pendingCandidates = [];
+
+    function nameOf(id) {
+      const c = contactOf(id);
+      return c ? c.name : "User";
+    }
+
+    function showCall(text) {
+      $("callStatus").textContent = text;
+      $("callView").classList.remove("hidden");
+    }
+
+    async function getMedia() {
+      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      $("localVideo").srcObject = localStream;
+    }
+
+    function createPC() {
+      pc = new RTCPeerConnection(ICE_CONFIG);
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) socket.emit("ice", { to: peerId, candidate: e.candidate });
+      };
+
+      pc.ontrack = (e) => {
+        $("remoteVideo").srcObject = e.streams[0];
+        $("callStatus").textContent = "Connected";
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc && pc.connectionState === "failed") {
+          $("callStatus").textContent = "Connection failed";
+        }
+      };
+    }
+
+    async function flushCandidates() {
+      for (const c of pendingCandidates) {
+        try { await pc.addIceCandidate(c); } catch (e) { console.error(e); }
+      }
+      pendingCandidates = [];
+    }
+
+    function cleanupCall() {
+      if (pc) { pc.close(); pc = null; }
+      if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+      peerId = null;
+      pendingCandidates = [];
+      $("localVideo").srcObject = null;
+      $("remoteVideo").srcObject = null;
+      $("callView").classList.add("hidden");
+    }
+
+    async function startCall(id) {
+      if (peerId || pendingOffer) return;
+      peerId = id;
+      try {
+        await getMedia();
+      } catch (e) {
+        alert("Camera/microphone not available: " + e.message);
+        cleanupCall();
+        return;
+      }
+      showCall("Calling " + nameOf(id) + "...");
+      createPC();
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit("call-offer", { to: id, offer });
+    }
+
+    $("callBtn").onclick = () => { if (active) startCall(active); };
+
+    socket.on("call-answer", async ({ from, answer }) => {
+      if (!pc || from !== peerId) return;
+      await pc.setRemoteDescription(answer);
+      await flushCandidates();
+    });
+
+    socket.on("call-offer", ({ from, offer }) => {
+      if (peerId || pendingOffer) {
+        socket.emit("call-reject", { to: from });
+        return;
+      }
+      pendingOffer = { from, offer };
+      $("incomingName").textContent = nameOf(from);
+      $("incoming").classList.remove("hidden");
+    });
+
+    $("acceptBtn").onclick = async () => {
+      if (!pendingOffer) return;
+      const { from, offer } = pendingOffer;
+      pendingOffer = null;
+      $("incoming").classList.add("hidden");
+      peerId = from;
+      try {
+        await getMedia();
+      } catch (e) {
+        alert("Camera/microphone not available: " + e.message);
+        socket.emit("call-reject", { to: from });
+        cleanupCall();
+        return;
+      }
+      showCall("Connecting...");
+      createPC();
+      await pc.setRemoteDescription(offer);
+      await flushCandidates();
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      socket.emit("call-answer", { to: from, answer });
+    };
+
+    $("rejectBtn").onclick = () => {
+      if (!pendingOffer) return;
+      socket.emit("call-reject", { to: pendingOffer.from });
+      pendingOffer = null;
+      pendingCandidates = [];
+      $("incoming").classList.add("hidden");
+    };
+
+    socket.on("ice", async ({ from, candidate }) => {
+      if (pc && pc.remoteDescription && from === peerId) {
+        try { await pc.addIceCandidate(candidate); } catch (e) { console.error(e); }
+      } else {
+        pendingCandidates.push(candidate);
+      }
+    });
+
+    socket.on("call-reject", ({ from }) => {
+      if (from !== peerId) return;
+      alert(nameOf(from) + " declined the call");
+      cleanupCall();
+    });
+
+    socket.on("call-end", ({ from }) => {
+      if (from === peerId) cleanupCall();
+      if (pendingOffer && pendingOffer.from === from) {
+        pendingOffer = null;
+        pendingCandidates = [];
+        $("incoming").classList.add("hidden");
+      }
+    });
+
+    $("endBtn").onclick = () => {
+      if (peerId) socket.emit("call-end", { to: peerId });
+      cleanupCall();
+    };
+  </script>
+</body>
+</html>
